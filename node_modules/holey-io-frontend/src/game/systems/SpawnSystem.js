@@ -5,7 +5,8 @@ export default class SpawnSystem {
         this.scene = scene;
         this.foodGroup = this.scene.physics.add.group();
         this.bombGroup = this.scene.physics.add.group();
-        this.bots = [];
+        this.botGroup = this.scene.physics.add.group();
+        this.baseWorldSize = 8000;
         
         this.foodTypes = [
             { radius: 15, points: 1, color: 0x4CAF50, name: 'T1', respawn: 5000, tier: 1 },
@@ -18,64 +19,53 @@ export default class SpawnSystem {
             { radius: 200, points: 126, color: 0xF44336, name: 'T8', respawn: 15000, tier: 8 }
         ];
 
-        this.worldWidth = 4000;
-        this.worldHeight = 4000;
+        this.worldWidth = 8000;
+        this.worldHeight = 8000;
     }
 
     spawnInitialFood() {
-        const numPatterns = 20;
-        for (let i = 0; i < numPatterns; i++) {
-            const x = Phaser.Math.Between(500, this.worldWidth - 500);
-            const y = Phaser.Math.Between(500, this.worldHeight - 500);
-            const rand = Math.random();
-            if (rand < 0.4) this.spawnRingPattern(x, y);
-            else if (rand < 0.7) this.spawnGridPattern(x, y);
-            else this.spawnSpiralPattern(x, y);
-        }
-        this.spawnInitialBombs(15);
+        // Tier-based distribution
+        const tierCounts = [1200, 600, 300, 150, 80, 40, 20, 10];
+        tierCounts.forEach((count, index) => {
+            const type = this.foodTypes[index];
+            for (let i = 0; i < count; i++) {
+                this.spawnRandomFood(type);
+            }
+        });
+
+        this.spawnInitialBombs(50);
         return this.foodGroup;
     }
 
-    spawnRingPattern(centerX, centerY) {
-        this.createFoodAt(centerX, centerY, this.foodTypes[Phaser.Math.Between(0, 2)]);
-        const ringRadius = 150;
-        const count = 6;
-        for (let i = 0; i < count; i++) {
-            const angle = (i / count) * Math.PI * 2;
-            const x = centerX + Math.cos(angle) * ringRadius;
-            const y = centerY + Math.sin(angle) * ringRadius;
-            this.createFoodAt(x, y, this.foodTypes[0]);
-        }
-    }
+    spawnRandomFood(type) {
+        let attempts = 0;
+        while(attempts < 5) {
+            const x = Phaser.Math.Between(200, this.baseWorldSize - 200);
+            const y = Phaser.Math.Between(200, this.baseWorldSize - 200);
+            
+            // Check for overlap with existing food
+            const overlap = this.foodGroup.getChildren().some(food => 
+                Phaser.Math.Distance.Between(x, y, food.x, food.y) < (food.radius + type.radius + 10)
+            );
 
-    spawnGridPattern(centerX, centerY) {
-        const spacing = 160;
-        for(let i = -1; i <= 1; i++) {
-            for(let j = -1; j <= 1; j++) {
-                const typeIdx = (i === 0 && j === 0) ? 2 : 0;
-                this.createFoodAt(centerX + i * spacing, centerY + j * spacing, this.foodTypes[typeIdx]);
+            if (!overlap) {
+                this.createFoodAt(x, y, type);
+                break;
             }
-        }
-    }
-
-    spawnSpiralPattern(centerX, centerY) {
-        for (let i = 0; i < 6; i++) {
-            const angle = i * 1.0;
-            const dist = 80 + (i * 60);
-            const x = centerX + Math.cos(angle) * dist;
-            const y = centerY + Math.sin(angle) * dist;
-            this.createFoodAt(x, y, this.foodTypes[Math.floor(i/3)]);
+            attempts++;
         }
     }
 
     createFoodAt(x, y, type) {
-        const ox = (4000 - this.scene.worldWidth) / 2;
-        const oy = (4000 - this.scene.worldHeight) / 2;
+        const ox = (this.baseWorldSize - this.scene.worldWidth) / 2;
+        const oy = (this.baseWorldSize - this.scene.worldHeight) / 2;
         if (x < ox || x > ox + this.scene.worldWidth || y < oy || y > oy + this.scene.worldHeight) return;
 
         const food = this.scene.add.circle(x, y, type.radius, type.color);
         this.scene.physics.add.existing(food);
+        food.body.setCircle(type.radius);
         food.setStrokeStyle(3, 0xffffff, 0.4);
+        food.radius = type.radius; // Store radius for size check
         food.size = type.radius * 2;
         food.points = type.points;
         food.tier = type.tier;
@@ -89,15 +79,16 @@ export default class SpawnSystem {
     }
 
     spawnBomb() {
-        const ox = (4000 - this.scene.worldWidth) / 2;
-        const oy = (4000 - this.scene.worldHeight) / 2;
-        const x = Phaser.Math.Between(ox + 200, ox + this.scene.worldWidth - 200);
-        const y = Phaser.Math.Between(oy + 200, oy + this.scene.worldHeight - 200);
+        const ox = (this.baseWorldSize - this.scene.worldWidth) / 2;
+        const oy = (this.baseWorldSize - this.scene.worldHeight) / 2;
+        const x = Phaser.Math.Between(ox + 500, ox + this.scene.worldWidth - 500);
+        const y = Phaser.Math.Between(oy + 500, oy + this.scene.worldHeight - 500);
         
-        const bomb = this.scene.add.circle(x, y, 20, 0xff0000);
+        const bomb = this.scene.add.circle(x, y, 40, 0xff0000);
         this.scene.physics.add.existing(bomb);
-        const xText = this.scene.add.text(x, y, '💣', { fontSize: '20px' }).setOrigin(0.5);
-        bomb.size = 40;
+        bomb.body.setCircle(40);
+        const xText = this.scene.add.text(x, y, '💣', { fontSize: '40px' }).setOrigin(0.5);
+        bomb.size = 80;
         bomb.isBomb = true;
         bomb.overlay = xText;
         this.bombGroup.add(bomb);
@@ -105,13 +96,30 @@ export default class SpawnSystem {
     }
 
     spawnBots(count) {
+        const minDistance = 1200;
+        const spawnedPositions = [{ x: this.scene.player.x, y: this.scene.player.y }];
+
         for (let i = 0; i < count; i++) {
-            const x = Phaser.Math.Between(1000, 3000);
-            const y = Phaser.Math.Between(1000, 3000);
+            let x, y, tooClose;
+            let attempts = 0;
+            do {
+                tooClose = false;
+                x = Phaser.Math.Between(1000, this.baseWorldSize - 1000);
+                y = Phaser.Math.Between(1000, this.baseWorldSize - 1000);
+                
+                for (const pos of spawnedPositions) {
+                    if (Phaser.Math.Distance.Between(x, y, pos.x, pos.y) < minDistance) {
+                        tooClose = true;
+                        break;
+                    }
+                }
+                attempts++;
+            } while (tooClose && attempts < 20);
+
             const bot = new Bot(this.scene, x, y, `Bot ${i + 1}`);
-            this.bots.push(bot);
+            this.botGroup.add(bot);
+            spawnedPositions.push({ x, y });
         }
-        return this.bots;
     }
 
     respawnFood(food) {
@@ -121,19 +129,20 @@ export default class SpawnSystem {
         
         this.scene.time.delayedCall(type.respawn, () => {
             if (!this.scene || !this.scene.scene.isActive()) return;
-            const ox = (4000 - this.scene.worldWidth) / 2;
-            const oy = (4000 - this.scene.worldHeight) / 2;
-            const rx = Phaser.Math.Between(ox + 100, ox + this.scene.worldWidth - 100);
-            const ry = Phaser.Math.Between(oy + 100, oy + this.scene.worldHeight - 100);
-            this.createFoodAt(rx, ry, type);
+            this.spawnRandomFood(type);
         });
     }
 
     respawnBomb(bomb) {
         if (bomb.overlay) bomb.overlay.destroy();
         bomb.destroy();
-        this.scene.time.delayedCall(8000, () => {
+        this.scene.time.delayedCall(12000, () => {
             if (this.scene && this.scene.scene.isActive()) this.spawnBomb();
         });
     }
+
+    // Clean up helper
+    spawnRingPattern(centerX, centerY) { /* Not used anymore for random spread */ }
+    spawnGridPattern(centerX, centerY) { /* Not used anymore for random spread */ }
+    spawnSpiralPattern(centerX, centerY) { /* Not used anymore for random spread */ }
 }

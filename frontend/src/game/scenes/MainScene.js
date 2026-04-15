@@ -20,38 +20,45 @@ export default class MainScene extends Phaser.Scene {
         
         const config = arenaConfigs[arena] || arenaConfigs.city;
         
-        this.worldWidth = 4000;
-        this.worldHeight = 4000;
+        this.worldWidth = 8000;
+        this.worldHeight = 8000;
+        this.baseWorldSize = 8000;
+        this.shrinkLevel = 0;
         this.physics.world.setBounds(0, 0, this.worldWidth, this.worldHeight);
         
         this.bg = this.add.rectangle(this.worldWidth/2, this.worldHeight/2, this.worldWidth, this.worldHeight, config.bg);
         this.grid = this.add.grid(this.worldWidth/2, this.worldHeight/2, this.worldWidth, this.worldHeight, 100, 100, 0x000000, 0, config.grid, 0.5);
 
         this.boundaryGraphics = this.add.graphics();
+        this.escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
 
         this.spawnSystem = new SpawnSystem(this);
+        this.spawnSystem.baseWorldSize = this.baseWorldSize;
         this.spawnSystem.worldWidth = this.worldWidth;
         this.spawnSystem.worldHeight = this.worldHeight;
         this.collisionSystem = new CollisionSystem(this);
 
-        this.player = new Player(this, this.worldWidth/2, this.worldHeight/2);
+        // Spawn player at random location
+        const startX = Phaser.Math.Between(1000, this.worldWidth - 1000);
+        const startY = Phaser.Math.Between(1000, this.worldHeight - 1000);
+        this.player = new Player(this, startX, startY);
         this.player.setScore = this.registry.get('setScore');
         this.player.playerName = this.registry.get('playerName');
         this.player.score = 0;
 
-        const foodGroup = this.spawnSystem.spawnInitialFood(300);
-        const bots = this.spawnSystem.spawnBots(50);
+        this.spawnSystem.spawnInitialFood();
+        this.spawnSystem.spawnBots(100); 
 
-        this.collisionSystem.setupPlayerFoodCollisions(this.player, foodGroup);
-        this.collisionSystem.setupBotFoodCollisions(bots, foodGroup);
-        this.collisionSystem.setupBotPlayerCollisions(this.player, bots);
-        this.collisionSystem.setupBombCollisions(this.player, bots, this.spawnSystem.bombGroup);
+        this.collisionSystem.setupPlayerFoodCollisions(this.player, this.spawnSystem.foodGroup);
+        this.collisionSystem.setupBotFoodCollisions(this.spawnSystem.botGroup, this.spawnSystem.foodGroup);
+        this.collisionSystem.setupBotPlayerCollisions(this.player, this.spawnSystem.botGroup);
+        this.collisionSystem.setupBombCollisions(this.player, this.spawnSystem.botGroup, this.spawnSystem.bombGroup);
 
         this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
         this.cameras.main.setBounds(0, 0, this.worldWidth, this.worldHeight);
-        this.cameras.main.setZoom(0.7);
+        this.cameras.main.setZoom(0.6);
 
-        this.bots = bots;
+        this.bots = this.spawnSystem.botGroup;
         
         this.time.addEvent({
             delay: 1000,
@@ -71,7 +78,7 @@ export default class MainScene extends Phaser.Scene {
             loop: true
         });
 
-        this.updateBoundaryVisualWithOffset(0, 0, 4000, 4000);
+        this.updateBoundaryVisualWithOffset(0, 0, this.worldWidth, this.worldHeight);
     }
 
     checkShrinkWarning() {
@@ -89,7 +96,7 @@ export default class MainScene extends Phaser.Scene {
     shrinkBoundary() {
         this.shrinkLevel++;
         const factor = Math.max(0.1, 1 - (this.shrinkLevel * 0.15));
-        const newSize = 4000 * factor;
+        const newSize = this.baseWorldSize * factor;
         
         this.tweens.add({
             targets: this,
@@ -97,8 +104,8 @@ export default class MainScene extends Phaser.Scene {
             worldHeight: newSize,
             duration: 2000,
             onUpdate: () => {
-                const ox = (4000 - this.worldWidth) / 2;
-                const oy = (4000 - this.worldHeight) / 2;
+                const ox = (this.baseWorldSize - this.worldWidth) / 2;
+                const oy = (this.baseWorldSize - this.worldHeight) / 2;
                 this.physics.world.setBounds(ox, oy, this.worldWidth, this.worldHeight);
                 this.updateBoundaryVisualWithOffset(ox, oy, this.worldWidth, this.worldHeight);
             }
@@ -106,13 +113,13 @@ export default class MainScene extends Phaser.Scene {
     }
 
     updateSessionLeaderboard() {
-        const activeBots = this.bots.filter(b => b.active);
+        const activeBots = this.bots.getChildren().filter(b => b.active);
         
         // Win Condition: only 1 player left
         if (activeBots.length === 0 && this.player.active) {
             const setGameState = this.registry.get('setGameState');
             this.registry.set('deathReason', 'WINNER');
-            setGameState('END');
+            if (setGameState) setGameState('END');
             return;
         }
 
@@ -135,8 +142,8 @@ export default class MainScene extends Phaser.Scene {
             if (!this.physics.world.enabled) this.physics.world.resume();
         }
 
-        const ox = (4000 - this.worldWidth) / 2;
-        const oy = (4000 - this.worldHeight) / 2;
+        const ox = (this.baseWorldSize - this.worldWidth) / 2;
+        const oy = (this.baseWorldSize - this.worldHeight) / 2;
 
         if (this.player && this.player.active) {
             this.checkEntityBounds(this.player, ox, oy);
@@ -144,17 +151,16 @@ export default class MainScene extends Phaser.Scene {
             this.player.update(pointer);
         }
 
-        for (let i = 0; i < this.bots.length; i++) {
-            const bot = this.bots[i];
+        this.bots.getChildren().forEach(bot => {
             if (bot.active) {
                 this.checkEntityBounds(bot, ox, oy);
                 bot.update();
             }
-        }
+        });
 
-        if (Phaser.Input.Keyboard.JustDown(this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC))) {
+        if (Phaser.Input.Keyboard.JustDown(this.escKey)) {
             const setIsPaused = this.registry.get('setIsPaused');
-            setIsPaused(true);
+            if (setIsPaused) setIsPaused(true);
         }
     }
 
